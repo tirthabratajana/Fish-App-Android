@@ -5,11 +5,13 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -18,6 +20,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Camera
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Logout
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -52,6 +55,61 @@ fun ConsumerHomeScreen(
     val context = LocalContext.current
     val uiState by viewModel.uiState
     val selectedImageUri by viewModel.selectedImageUri
+
+    // Real-time Prediction History States Hook
+    val historyList by viewModel.historyList
+    val isHistoryLoading by viewModel.isHistoryLoading
+
+    // Automatically queries backend servers for previous scan results upon launching
+    LaunchedEffect(Unit) {
+        viewModel.fetchPredictionHistory()
+    }
+
+    // Dialog state control to toggle exit prompt visibility
+    var showExitDialog by remember { mutableStateOf(false) }
+
+    // Intercepts phone structural gestures or physical back keys to display confirmation pop-up
+    BackHandler(enabled = true) {
+        showExitDialog = true
+    }
+
+    // SYSTEM EXIT CONFIRMATION DIALOG INTERFACE
+    if (showExitDialog) {
+        AlertDialog(
+            onDismissRequest = { showExitDialog = false },
+            title = {
+                Text(
+                    text = "Exit Application",
+                    color = Color.Black, // FIXED: High-contrast visibility toggle
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Text(
+                    text = "Are you sure you want to exit AquaSense?",
+                    color = Color.DarkGray // FIXED: Restores unreadable description text blocks
+                )
+            },
+            containerColor = Color.White, // FIXED: Overrides theme collision bugs
+            shape = RoundedCornerShape(14.dp),
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showExitDialog = false
+                        viewModel.logoutUser() // Clear active login session interceptors securely
+                        (context as? android.app.Activity)?.finishAffinity() // Force complete shutdown
+                    }
+                ) {
+                    Text("Yes", color = BrandGreen, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showExitDialog = false }) {
+                    Text("No", color = Color.Gray) // FIXED: Replaced hidden color state references
+                }
+            }
+        )
+    }
 
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia(),
@@ -91,12 +149,34 @@ fun ConsumerHomeScreen(
                     )
                     .padding(24.dp)
             ) {
-                Column {
-                    IconButton(onClick = onBack, modifier = Modifier.offset(x = (-12).dp)) {
-                        Icon(Icons.Default.ArrowBack, contentDescription = null, tint = Color.White)
+                Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.SpaceBetween) {
+                    // Top Actions Row containing Back (Exit App Prompt) and Logout Buttons
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        IconButton(onClick = { showExitDialog = true }, modifier = Modifier.offset(x = (-12).dp)) {
+                            Icon(Icons.Default.ArrowBack, contentDescription = "Exit Alert Handler", tint = Color.White)
+                        }
+
+                        // High-contrast Logout Action button linked to clean redirection
+                        IconButton(onClick = {
+                            viewModel.logoutUser() // Drops backend authorization tokens cleanly
+                            // FIXED: Explicitly redirects graph down to matching root selection route constants cleanly
+                            navController.navigate(Screen.LoginSelection.route) {
+                                popUpTo(Screen.LoginSelection.route) { inclusive = false }
+                                launchSingleTop = true
+                            }
+                        }, modifier = Modifier.offset(x = 12.dp)) {
+                            Icon(Icons.Default.Logout, contentDescription = "Sign Out User", tint = Color.White)
+                        }
                     }
-                    Text("Freshness Scanner", fontSize = 28.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                    Text("Analyze fish from camera or gallery", fontSize = 14.sp, color = Color.White.copy(alpha = 0.8f))
+
+                    Column {
+                        Text("Freshness Scanner", fontSize = 28.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                        Text("Analyze fish from camera or gallery", fontSize = 14.sp, color = Color.White.copy(alpha = 0.8f))
+                    }
                 }
             }
 
@@ -158,29 +238,78 @@ fun ConsumerHomeScreen(
                     else -> {}
                 }
 
+                // --- History Header Area ---
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     SectionLabel("Recent History")
-                    Text("View All", color = BrandGreen, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                    Text(
+                        text = "View All",
+                        color = BrandGreen,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp,
+                        modifier = Modifier.clickable {
+                            navController.navigate(Screen.PredictionHistoryList.route)
+                        }
+                    )
                 }
 
-                AquaCard {
-                    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            modifier = Modifier.size(50.dp).background(BrandGreen.copy(alpha = 0.1f), RoundedCornerShape(12.dp)),
-                            contentAlignment = Alignment.Center
+                // DYNAMIC PRODUCTION PIPELINE LIST FEED CONTROLLER
+                if (isHistoryLoading) {
+                    Box(modifier = Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(color = BrandGreen)
+                    }
+                } else if (historyList.isEmpty()) {
+                    Box(modifier = Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+                        Text(text = "No scan histories found. Run a new scan above!", color = Color.Gray, fontSize = 13.sp)
+                    }
+                } else {
+                    // Iterates dynamically to render up to the 3 most recent real database scan returns
+                    historyList.take(3).forEach { item ->
+                        AquaCard(
+                            onClick = {
+                                viewModel.fetchPredictionDetail(item.id) {
+                                    navController.navigate("prediction_detail_screen")
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            Icon(Icons.Default.History, contentDescription = null, tint = BrandGreen)
+                            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Box(
+                                    modifier = Modifier.size(50.dp).background(BrandGreen.copy(alpha = 0.1f), RoundedCornerShape(12.dp)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(Icons.Default.History, contentDescription = null, tint = BrandGreen)
+                                }
+                                Spacer(Modifier.width(16.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(text = item.species, fontWeight = FontWeight.Bold, color = Color.Black)
+                                    Text(
+                                        text = "${item.created_at.take(10)} • Match: ${item.species_confidence_percent}",
+                                        fontSize = 12.sp,
+                                        color = Color.DarkGray
+                                    )
+                                }
+
+                                val isHealthy = item.disease_status.contains("HEALTHY", ignoreCase = true) || item.disease_status.contains("FRESH", ignoreCase = true)
+                                val badgeColor = if (isHealthy) BrandGreen else Color.Red
+                                Surface(
+                                    shape = RoundedCornerShape(20.dp),
+                                    color = badgeColor.copy(alpha = 0.1f)
+                                ) {
+                                    Text(
+                                        text = item.disease_status.uppercase(),
+                                        color = badgeColor,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                    )
+                                }
+                            }
                         }
-                        Spacer(Modifier.width(16.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Rohu Fish", fontWeight = FontWeight.Bold, color = TextPrimary)
-                            Text("Yesterday • Verified Fresh", fontSize = 12.sp, color = TextSecondary)
-                        }
-                        FreshnessBadge(com.example.fishapp.model.FreshnessStatus.FRESH)
+                        Spacer(modifier = Modifier.height(8.dp))
                     }
                 }
             }
@@ -260,7 +389,7 @@ fun ResultCard(data: com.example.fishapp.api.FishPredictionResponse) {
                     Text(
                         text = "HEALTH STATUS VERDICT:",
                         fontSize = 11.sp,
-                        color = TextSecondary,
+                        color = Color.DarkGray,
                         fontWeight = FontWeight.Bold,
                         letterSpacing = 1.sp
                     )
@@ -281,8 +410,8 @@ fun ResultCard(data: com.example.fishapp.api.FishPredictionResponse) {
 @Composable
 fun ResultRow(label: String, value: String) {
     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        Text(label, color = TextSecondary, fontSize = 13.sp, fontWeight = FontWeight.Normal)
-        Text(value, fontWeight = FontWeight.SemiBold, color = TextPrimary, fontSize = 13.sp)
+        Text(label, color = Color.DarkGray, fontSize = 13.sp, fontWeight = FontWeight.Normal)
+        Text(value, fontWeight = FontWeight.SemiBold, color = Color.Black, fontSize = 13.sp)
     }
 }
 
